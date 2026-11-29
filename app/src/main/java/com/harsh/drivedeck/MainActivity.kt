@@ -42,6 +42,9 @@ class MainActivity : Base() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         nightWas = Pal.night
+        val crash = java.io.File(filesDir, "last_crash.txt")
+        if (crash.exists()) { showCrash(crash); return }
+        Smoke.handle(this, intent)
         build()
         if (intent?.getBooleanExtra("edit", false) == true) App.main.post { setEditing(true) }
         if (!s.setupDone) startActivity(Intent(this, SetupActivity::class.java))
@@ -50,7 +53,21 @@ class MainActivity : Base() {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        Smoke.handle(this, intent)
         if (intent?.getBooleanExtra("edit", false) == true) App.main.post { setEditing(true) }
+    }
+
+    /** Shows the last crash so it can be photographed or copied, then continues. */
+    private fun showCrash(f: java.io.File) {
+        val txt = f.readText()
+        val root = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setBackgroundColor(0xFF0B0E14.toInt()); setPadding(40, 30, 40, 30) }
+        root.addView(TextView(this).apply { text = "DriveDeck crashed last time. Please send a screenshot of this:"; textSize = 20f; setTextColor(0xFFFFB27A.toInt()) })
+        root.addView(android.widget.ScrollView(this).apply { addView(TextView(context).apply { text = txt; textSize = 12f; setTextColor(0xFFF2F4F8.toInt()); setTextIsSelectable(true) }) },
+            android.widget.LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(android.widget.Button(this).apply { text = "Copy"; setOnClickListener {
+            (getSystemService(android.content.ClipboardManager::class.java)).setPrimaryClip(android.content.ClipData.newPlainText("crash", txt)); android.widget.Toast.makeText(context, "Copied", 0).show() } })
+        root.addView(android.widget.Button(this).apply { text = "Continue"; setOnClickListener { f.delete(); recreate() } })
+        setContentView(root)
     }
 
     private fun build() {
@@ -173,6 +190,7 @@ class MainActivity : Base() {
     // ---------------------------------------------------------------- live refresh
 
     private fun refresh() {
+        if (!::recChip.isInitialized || !::grid.isInitialized) return
         widgets.forEach { try { it.refresh() } catch (_: Exception) {} }
         recChip.text = when {
             Live.heatPaused -> "⏸  Paused · tablet hot"

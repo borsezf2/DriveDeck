@@ -19,10 +19,20 @@ import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.math.tan
 
+object BuildInfo { const val VERSION = "1.0" }
+
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                val sw = java.io.StringWriter(); e.printStackTrace(java.io.PrintWriter(sw))
+                java.io.File(filesDir, "last_crash.txt").writeText("DriveDeck ${BuildInfo.VERSION} · Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL}\nThread: ${t.name}\n\n$sw")
+            } catch (_: Exception) {}
+            prev?.uncaughtException(t, e)
+        }
         settings = Settings(this)
         db = Db(this)
         learner = Learner(settings)

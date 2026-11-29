@@ -280,17 +280,18 @@ fun applyWindow(a: Activity) {
     a.window.statusBarColor = Pal.bg
     a.window.navigationBarColor = Pal.bg
     val s = App.settings
-    if (s.hideBars) {
+    val decor = a.window.decorView   // make sure the window's decor exists before touching insets
+    if (s.hideBars) try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            a.window.insetsController?.let {
+            decor.windowInsetsController?.let {
                 it.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
                 it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             }
         } else {
-            a.window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN
+            decor.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN
                     or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
         }
-    }
+    } catch (_: Exception) { }
     val lpw = a.window.attributes
     lpw.screenBrightness = if (Pal.night) s.nightBrightness / 100f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     a.window.attributes = lpw

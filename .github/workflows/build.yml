@@ -53,6 +53,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: DriveDeck-apk
@@ -69,21 +70,9 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            adb install -r DriveDeck.apk
-            adb logcat -c
-            adb shell am start -W -n com.harsh.drivedeck/.MainActivity || true
-            sleep 15
-            adb shell pm grant com.harsh.drivedeck android.permission.ACCESS_FINE_LOCATION || true
-            adb shell pm grant com.harsh.drivedeck android.permission.POST_NOTIFICATIONS || true
-            adb shell am force-stop com.harsh.drivedeck
-            adb shell am start -W -n com.harsh.drivedeck/.MainActivity || true
-            sleep 15
-            adb shell input keyevent KEYCODE_BACK || true
-            sleep 5
-            echo "===== CRASH BUFFER ====="
-            adb logcat -d -b crash || true
-            echo "===== APP LOG ====="
-            adb logcat -d | grep -iE "AndroidRuntime|drivedeck|FATAL" | tail -150 || true
-            echo "===== SCREEN ====="
-            adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
+          script: bash smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots/
