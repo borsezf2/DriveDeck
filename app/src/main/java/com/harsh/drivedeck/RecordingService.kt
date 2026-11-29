@@ -58,6 +58,9 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var tone: ToneGenerator? = null
+    private var player: AlertFx.Player? = null
+    private val reminded = HashSet<Long>()
+    private val groupSize = HashMap<Long, Int>()
     private var overlay: Overlay? = null
     private var obd: ObdManager? = null
     private var voice: VoiceAgent? = null
@@ -128,6 +131,7 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
         tts = TextToSpeech(this) { st -> ttsReady = st == TextToSpeech.SUCCESS; if (ttsReady) tts?.language = Locale("en", "IN") }
         try { tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 90) } catch (_: Exception) {}
         overlay = Overlay(this)
+        player = AlertFx.Player(this) { if (ttsReady) tts else null }
         voice = VoiceAgent(this) { if (ttsReady) tts else null }.also { it.micAllowed = { Live.micReady } }
         restartObd()
         refreshToday()
@@ -159,6 +163,7 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
         try { unregisterReceiver(powerRx) } catch (_: Exception) {}
         obd?.stop()
         voice?.destroy()
+        player?.close()
         tts?.shutdown()
         overlay?.hideAll()
         main.removeCallbacks(tick)
@@ -473,10 +478,7 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
 
     // ---------------------------------------------------------------- alerts + misses
 
-    private fun alertDistance(): Double {
-        val base = s.alertDistance.toDouble()
-        return if (s.stretchAlert) maxOf(base, Live.speedKmh / 3.6 * 5.0) else base
-    }
+    private fun alertDistance(type: String): Double = AlertFx.distance(type, s, Live.speedKmh)
 
     private fun runAlerts(now: Long) {
         val lat = Live.lat; val lon = Live.lon
@@ -486,7 +488,6 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
         val heading = Live.heading.toDouble()
         val moving = Live.speedKmh > 5
         val ahead = ArrayList<Ahead>()
-        val types = s.alertTypes
         for (c in nearby) {
             val d = Geo.dist(lat, lon, c.lat, c.lon)
             val brg = Geo.bearing(lat, lon, c.lat, c.lon)
@@ -498,7 +499,7 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
                 val ap = approach[c.id]
                 if (d < 40) { if (ap == null || d < ap.first) approach[c.id] = d to now }
                 else if (ap != null && d > ap.first + 25) {
-                    approach.remove(c.id); alerted.remove(c.id)
+                    approach.remove(c.id); alerted.remove(c.id); reminded.remove(c.id); groupSize.remove(c.id)
                     headsUp.remove(c.id)
                     val gotHit = c.lastHit >= ap.second - 15_000
                     val fresh = db.cluster(c.id)
@@ -514,15 +515,12 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
             }
             if (!moving || along < -10 || along > 1500 || cross > 25 + c.acc || !dirOk) continue
             if (c.state == "fading" || c.state == "removed" || c.state == "rejected") continue
-            if (c.type !in types && !c.mine) continue
-            val major = c.mine || c.manual > 0 || ((c.type == HazardType.BUMP || c.type == HazardType.HOLE) && c.severity >= 1)
-            if (s.majorOnlyAlerts && !major) continue
-            val ok = c.mine || c.state == "confirmed" || c.manual > 0 || (!s.onlyConfirmedAlerts && c.state == "likely") || (s.onlyConfirmedAlerts && c.hits >= 2 && c.state == "likely")
-            if (!ok) {
-                // unconfirmed spot coming up: a short heads-up, then a question after we pass it
-                if (s.voiceHelper && s.askAfterPass && (c.type == HazardType.BUMP || c.type == HazardType.HOLE) && along in 20.0..alertDistance() && c.id !in headsUp && ttsReady && Live.voicePrompt == null) {
+            if (!AlertFx.wanted(c, s)) continue
+            if (!AlertFx.trusted(c, s)) {
+                // unconfirmed spot coming up: a short heads-up, then (voice helper) a question after we pass it
+                if (s.alertHeadsUp && s.alertVoice && (c.type == HazardType.BUMP || c.type == HazardType.HOLE) && along in 20.0..alertDistance(c.type) && c.id !in headsUp && Live.voicePrompt == null && Live.speedKmh >= s.alertMinSpeed) {
                     headsUp += c.id
-                    tts?.speak("Possible ${HazardType.spoken(c.type).lowercase()} ahead", TextToSpeech.QUEUE_ADD, null, "hu${c.id}")
+                    player?.play("Possible ${HazardType.spoken(c.type).lowercase()} ahead", c.severity, s, beep = false)
                 }
                 continue
             }
@@ -531,26 +529,30 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
         ahead.sortBy { it.along }
         Live.ahead = ahead
         val next = ahead.firstOrNull { it.along > -10 }
-        val dist = alertDistance()
-        if (next != null && next.along <= dist && next.along > 5 && next.cluster.id !in alerted) {
-            alerted += next.cluster.id
-            fireAlert(next)
+        val fast = Live.speedKmh >= s.alertMinSpeed
+        if (fast && next != null && next.along <= alertDistance(next.cluster.type) && next.along > 5 && next.cluster.id !in alerted) {
+            val group = if (s.combineNear) ahead.filter { it.cluster.type == next.cluster.type && it.cluster.id !in alerted && it.along - next.along in 0.0..60.0 } else listOf(next)
+            group.forEach { alerted += it.cluster.id }
+            groupSize[next.cluster.id] = group.size.coerceAtLeast(1)
+            fireAlert(next, group.size.coerceAtLeast(1))
         }
-        Live.activeAlert = ahead.firstOrNull { it.cluster.id in alerted && it.along > -10 && it.along <= dist + 30 }
+        // second, shorter reminder close to the hazard
+        if (fast && next != null && s.alertReminder > 0 && next.cluster.id in alerted && next.cluster.id !in reminded && next.along in 5.0..35.0 && alertDistance(next.cluster.type) > 60) {
+            reminded += next.cluster.id
+            if (s.alertReminder == 2 && s.alertVoice) player?.play("Now", next.cluster.severity, s, beep = false) else player?.beep(next.cluster.severity, s)
+        }
+        val act = ahead.firstOrNull { it.cluster.id in alerted && it.along > -10 && it.along <= alertDistance(it.cluster.type) + 30 }
+        Live.alertCount = act?.let { groupSize[it.cluster.id] } ?: 1
+        Live.activeAlert = act
         overlay?.update()
     }
 
-    private fun fireAlert(a: Ahead) {
+    private fun fireAlert(a: Ahead, count: Int) {
         driveAlerts++; Live.todayAlerts++
         val c = a.cluster
         db.cluster(c.id)?.let { fresh -> fresh.alerts++; db.updateCluster(fresh) }
-        val style = s.alertStyle
-        if (style >= 1) tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 250)
-        if (style >= 2 && ttsReady) {
-            val m = (a.along / 10).roundToInt() * 10
-            val phrase = (if (c.mine) "Your marked " + HazardType.spoken(c.type).lowercase() else HazardType.spoken(c.type)) + " in $m metres"
-            main.postDelayed({ tts?.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "alert${c.id}") }, if (style >= 1) 300 else 0)
-        }
+        val phrase = if (s.alertVoice) AlertFx.phrase(c.type, c.severity, c.mine, count, a.along, s) else null
+        player?.play(phrase, c.severity, s)
     }
 
     /** "Not there" from the banner or home: treat as a miss now. "Still there": a manual confirmation. */

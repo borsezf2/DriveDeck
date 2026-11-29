@@ -20,9 +20,6 @@ import kotlin.math.roundToInt
 class Overlay(private val ctx: Context) {
     private val wm = ctx.getSystemService(WindowManager::class.java)
     private var banner: View? = null
-    private var bannerTitle: TextView? = null
-    private var bannerSub: TextView? = null
-    private var bannerDist: TextView? = null
     private var bannerFor = 0L
     private var bubble: View? = null
 
@@ -41,39 +38,23 @@ class Overlay(private val ctx: Context) {
         if (Live.recording || Live.ahead.isNotEmpty()) showBubble() else hideBubble()
     }
 
+    private var bannerKey = ""
     private fun showBanner(a: Ahead) {
+        val st = App.settings
+        if (!st.alertBanner) { hideBanner(); return }
         if (listenView != null) hideBanner()
-        if (banner == null) {
-            val v = ctx.row(14) {
-                setPadding(ctx.dp(20), ctx.dp(10), ctx.dp(12), ctx.dp(10))
-                background = rounded(Pal.warn, ctx.dpf(24f))
-                elevation = ctx.dpf(12f)
-                addView(ImageView(ctx).apply {
-                    setImageResource(hazardIcon(a.cluster.type)); imageTintList = ColorStateList.valueOf(Pal.onWarn)
-                    layoutParams = LinearLayout.LayoutParams(ctx.dp(48), ctx.dp(48)); tag = "icon"
-                })
-                addView(ctx.col {
-                    bannerTitle = ctx.text("", 24f, Pal.onWarn, bold = true).also { addView(it) }
-                    bannerSub = ctx.text("", 14f, Pal.onWarn).also { addView(it) }
-                }, lp(0, WRAP, 1f))
-                bannerDist = ctx.text("", 40f, Pal.onWarn, num = true).also { addView(it) }
-                addView(ctx.text("✕", 22f, Pal.onWarn).apply {
-                    gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(ctx.dp(60), ctx.dp(60))
-                    background = rounded(0, ctx.dpf(18f), Pal.onWarn, ctx.dp(2))
-                    contentDescription = "Not there"
-                    setOnClickListener { RecordingService.instance?.feedback(bannerFor, false) }
-                })
-            }
-            val p = params(ctx.dp(560), WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { y = ctx.dp(110) }
-            try { wm.addView(v, p); banner = v } catch (_: Exception) { return }
-        }
         val c = a.cluster
+        val count = Live.alertCount
+        val key = "${c.id}|$count|${st.bannerSize}|${st.bannerPos}|${st.bannerColor}"
+        if (banner != null && key != bannerKey) hideBanner()
+        if (banner == null) {
+            val sub = if (c.mine) "★ marked by you" else "${if (c.markings == 2) "unmarked · " else if (c.markings == 1) "marked · " else ""}${severityName(c.severity)} · seen ${c.hits}×"
+            val v = AlertFx.bannerView(ctx, c.type, c.severity, c.mine, count, sub, st) { RecordingService.instance?.feedback(bannerFor, false) }
+            val p = params(AlertFx.bannerWidth(ctx, st), WRAP, AlertFx.gravity(st)).apply { y = when (st.bannerPos) { 1 -> 0; 2 -> ctx.dp(150); else -> ctx.dp(110) } }
+            try { wm.addView(v, p); banner = v; bannerKey = key } catch (_: Exception) { return }
+        }
         bannerFor = c.id
-        bannerTitle?.text = HazardType.name(c.type)
-        bannerSub?.text = if (c.mine) "★ marked by you" else "${if (c.markings == 2) "unmarked · " else if (c.markings == 1) "marked · " else ""}seen ${c.hits}×"
-        bannerDist?.text = "${(a.along / 10).roundToInt().coerceAtLeast(0) * 10} m"
-        (banner?.findViewWithTag<ImageView>("icon"))?.setImageResource(hazardIcon(c.type))
+        banner?.findViewWithTag<TextView>("dist")?.text = "${(a.along / 10).roundToInt().coerceAtLeast(0) * 10} m"
     }
 
     private var listenView: TextView? = null
@@ -89,7 +70,7 @@ class Overlay(private val ctx: Context) {
         listenView?.text = "🎤  $text"
     }
 
-    private fun hideBanner() { banner?.let { try { wm.removeView(it) } catch (_: Exception) {} }; banner = null; listenView = null }
+    private fun hideBanner() { banner?.let { try { wm.removeView(it) } catch (_: Exception) {} }; banner = null; listenView = null; bannerKey = "" }
 
     private fun showBubble() {
         if (bubble != null) return

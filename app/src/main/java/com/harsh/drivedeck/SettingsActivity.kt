@@ -36,7 +36,8 @@ class SettingsActivity : Base() {
             item("display", R.drawable.ic_moon, "Display & power")
             item("driving", R.drawable.ic_target, "Driving & units")
             item("obd", R.drawable.ic_engine, "Vehicle · OBD-II") { startActivity(Intent(this@SettingsActivity, ObdSetupActivity::class.java)) }
-            item("road", R.drawable.ic_bump, "Road sensing & alerts") { startActivity(Intent(this@SettingsActivity, RoadSettingsActivity::class.java)) }
+            item("alerts", R.drawable.ic_bump, "Hazard alerts") { startActivity(Intent(this@SettingsActivity, AlertSettingsActivity::class.java)) }
+            item("road", R.drawable.ic_target, "Road sensing") { startActivity(Intent(this@SettingsActivity, RoadSettingsActivity::class.java)) }
             item("media", R.drawable.ic_music, "Media")
             item("apps", R.drawable.ic_apps, "Apps & dock") { startActivity(Intent(this@SettingsActivity, AppsActivity::class.java)) }
             item("backup", R.drawable.ic_download, "Backup & restore")

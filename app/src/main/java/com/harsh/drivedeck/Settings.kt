@@ -81,6 +81,40 @@ class Settings(context: Context) {
     var majorOnlyAlerts get() = b("major_only", true); set(v) = put("major_only", v)
     var headingUp get() = b("heading_up", true); set(v) = put("heading_up", v)
 
+    // ---- alerts: what
+    /** 0 off, 1 any size, 2 medium & big, 3 big only. Defaults follow the older settings. */
+    fun typeLevel(t: String): Int = i("at_$t", when (t) {
+        HazardType.BUMP, HazardType.HOLE -> if (t !in alertTypes) 0 else if (majorOnlyAlerts) 2 else 1
+        HazardType.ROUGH, HazardType.RUMBLE -> if (majorOnlyAlerts || t !in alertTypes) 0 else 1
+        HazardType.OTHER -> 0
+        else -> if (t in alertTypes) 1 else 0
+    })
+    fun setTypeLevel(t: String, v: Int) = put("at_$t", v)
+    fun typeDist(t: String) = i("ad_$t", 0)          // 0 = use the main distance
+    fun setTypeDist(t: String, v: Int) = put("ad_$t", v)
+    var mineAlways get() = b("alert_mine", true); set(v) = put("alert_mine", v)
+    var alertTrust get() = i("alert_trust", if (onlyConfirmedAlerts) 2 else 3); set(v) = put("alert_trust", v)   // 0 mine only,1 confirmed,2 +seen twice,3 any likely
+    var alertHeadsUp get() = b("alert_headsup", true); set(v) = put("alert_headsup", v)
+    // ---- alerts: when
+    var warnSeconds get() = i("alert_secs", 5); set(v) = put("alert_secs", v)
+    var alertReminder get() = i("alert_remind", 1); set(v) = put("alert_remind", v)  // 0 off, 1 beep, 2 say "now"
+    var combineNear get() = b("alert_combine", true); set(v) = put("alert_combine", v)
+    var alertMinSpeed get() = i("alert_minspd", 5); set(v) = put("alert_minspd", v)
+    var quietInCalls get() = b("alert_calls", true); set(v) = put("alert_calls", v)
+    // ---- alerts: look & sound
+    var alertBanner get() = b("alert_banner", true); set(v) = put("alert_banner", v)
+    var alertBeep get() = b("alert_beep", alertStyle >= 1); set(v) = put("alert_beep", v)
+    var alertVoice get() = b("alert_voice", alertStyle >= 2); set(v) = put("alert_voice", v)
+    var bannerSize get() = i("banner_size", 1); set(v) = put("banner_size", v)     // compact, normal, large
+    var bannerPos get() = i("banner_pos", 0); set(v) = put("banner_pos", v)        // top, middle, bottom
+    var bannerColor get() = i("banner_color", 0); set(v) = put("banner_color", v)  // by size, always orange
+    var beepSound get() = i("beep_sound", 1); set(v) = put("beep_sound", v)        // soft, double, urgent, match size
+    var voiceWording get() = i("voice_wording", 2); set(v) = put("voice_wording", v)
+    var voiceRate get() = i("voice_rate", 1); set(v) = put("voice_rate", v)
+    var alertVolume get() = i("alert_vol", 90); set(v) = put("alert_vol", v)
+    var duckMusic get() = b("alert_duck", true); set(v) = put("alert_duck", v)
+    var sayHazardSize get() = b("alert_size_word", true); set(v) = put("alert_size_word", v)
+
     // ---- calibration (device-frame unit vectors)
     fun getVec(k: String): FloatArray? {
         val v = s(k, null) ?: return null

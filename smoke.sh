@@ -13,8 +13,10 @@ start() { adb shell am start -W -n $P/.MainActivity --ez smoke true "$@" > /dev/
 adb shell am force-stop $P
 start --ez seed true
 shot 00_home 8
+adb shell settings put secure immersive_mode_confirmations confirmed
+adb shell pm grant com.harsh.drivedeck android.permission.RECORD_AUDIO 2>/dev/null || true
 adb shell cmd package set-home-activity $P/.MainActivity 2>/dev/null
-for scr in SetupActivity QuickTagActivity RoadMapActivity ReviewActivity EventDetailActivity ClusterDetailActivity SettingsActivity RoadSettingsActivity CalibrationActivity DriveHistoryActivity AppsActivity ObdSetupActivity WidgetPickerActivity; do
+for scr in SetupActivity QuickTagActivity RoadMapActivity ReviewActivity EventDetailActivity ClusterDetailActivity SettingsActivity RoadSettingsActivity AlertSettingsActivity CalibrationActivity DriveHistoryActivity AppsActivity ObdSetupActivity WidgetPickerActivity; do
   start --es open $scr
   shot "$scr" 6
   adb shell input keyevent KEYCODE_BACK; sleep 1

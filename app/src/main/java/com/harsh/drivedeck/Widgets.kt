@@ -142,7 +142,7 @@ class NextHazardWidget(a: Activity, s: WidgetSpec) : HomeWidget(a, s) {
         head.setTextColor(if (near) Pal.warnText else Pal.dim)
         iconBox.background = rounded(hazardColor(c.type), a.dpf(28f)); iconV.setImageResource(hazardIcon(c.type))
         iconV.setColorFilter(if (c.type == HazardType.BUMP) Pal.onWarn else 0xFFFFFFFF.toInt())
-        title.text = HazardType.name(c.type)
+        title.text = if (near) AlertFx.title(c.type, Live.alertCount) else HazardType.name(c.type)
         val mark = when (c.markings) { 1 -> "Marked · "; 2 -> "Unmarked · "; else -> "" }
         sub.text = if (c.mine) "★ Marked by you · ${mark}${severityName(c.severity)}" else "$mark${severityName(c.severity)} · seen ${c.hits}× · ${(c.confidence * 100).roundToInt()}% sure"
         val m = max(0.0, next.along)
@@ -152,7 +152,7 @@ class NextHazardWidget(a: Activity, s: WidgetSpec) : HomeWidget(a, s) {
         val target = when (c.type) { HazardType.BUMP -> 20; HazardType.HOLE -> 25; HazardType.RAIL -> 20; else -> 30 }
         slow.text = if (o.optBoolean("slow", true) && Live.speedKmh > target + 5) "slow to ~$target" else ""
         bar.visibility = if (near) View.VISIBLE else View.INVISIBLE
-        val alertD = max(App.settings.alertDistance.toDouble(), Live.speedKmh / 3.6 * 5)
+        val alertD = AlertFx.distance(c.type, App.settings, Live.speedKmh)
         bar.post { barFill.layoutParams = FrameLayout.LayoutParams((bar.width * (1 - m / alertD).coerceIn(0.0, 1.0)).toInt(), MATCH); barFill.requestLayout() }
         val nx = Live.ahead.firstOrNull { it.cluster.id != c.id }
         second.text = if (o.optBoolean("second", false) && nx != null) "Then: ${HazardType.name(nx.cluster.type)} in ${fmtDist(nx.along)}" else ""

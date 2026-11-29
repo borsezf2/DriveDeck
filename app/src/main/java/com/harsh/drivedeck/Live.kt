@@ -28,6 +28,7 @@ object Live {
 
     @Volatile var ahead: List<Ahead> = emptyList()
     @Volatile var activeAlert: Ahead? = null
+    @Volatile var alertCount = 1
 
     @Volatile var obd: ObdData? = null
     @Volatile var obdStatus = "OBD: not set up"

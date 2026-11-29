@@ -41,27 +41,12 @@ class RoadSettingsActivity : Base() {
             }, LinearLayout.LayoutParams(0, MATCH, 1f))
         }
 
-        column("ALERTS AHEAD", Pal.warnText) {
-            val dv = text("${s.alertDistance} m", 22f, Pal.accent, num = true)
-            addView(row { addView(text("Warn me before", 16f), lp(0, WRAP, 1f)); addView(dv) })
-            addView(slider(17, (s.alertDistance - 30) / 10) { s.alertDistance = 30 + it * 10; dv.text = "${s.alertDistance} m" })
-            addView(row { addView(text("30 m", 12f, Pal.dim), lp(0, WRAP, 1f)); addView(text("200 m", 12f, Pal.dim)) })
-            addView(check("Stretch it at higher speeds (always at least 5 s of warning)", s.stretchAlert) { s.stretchAlert = it })
-            addView(text("Warn for", 15f))
-            val flow = FlowRow(context)
-            fun renderTypes() {
-                flow.removeAllViews()
-                val cur = s.alertTypes
-                for (t in HazardType.all.filter { it != HazardType.OTHER }) flow.addView(chip(HazardType.name(t), t in cur) {
-                    s.alertTypes = if (t in s.alertTypes) s.alertTypes - t else s.alertTypes + t; renderTypes()
-                })
-            }
-            renderTypes(); addView(flow)
-            addView(text("How", 15f))
-            addView(segmented(listOf("Banner", "+ Beep", "+ Voice"), s.alertStyle) { s.alertStyle = it })
-            addView(text("“Speed breaker in 80 metres” · English", 13f, Pal.dim))
-            addView(check("Only warn for hazards seen 2+ times or tagged by me", s.onlyConfirmedAlerts) { s.onlyConfirmedAlerts = it })
-            addView(check("Major only: medium+ speed breakers and potholes, plus everything I marked", s.majorOnlyAlerts) { s.majorOnlyAlerts = it })
+        column("ALERTS & VOICE", Pal.warnText) {
+            val on = HazardType.all.filter { App.settings.typeLevel(it) > 0 }.map { HazardType.name(it) }
+            addView(text(if (on.isEmpty()) "Only spots you marked" else on.joinToString(", "), 16f))
+            addView(text("Warn ${s.alertDistance} m before${if (s.stretchAlert) ", earlier when fast" else ""} · " +
+                listOfNotNull(if (s.alertBanner) "banner" else null, if (s.alertBeep) "beep" else null, if (s.alertVoice) "voice" else null).joinToString(" + ").ifEmpty { "silent" }, 13f, Pal.dim))
+            addView(pill("Alert settings ›", 0, 48) { startActivity(android.content.Intent(this@RoadSettingsActivity, AlertSettingsActivity::class.java)) })
             addView(divider())
             addView(label("Voice helper"))
             addView(row { addView(col { addView(text("Ask me by voice", 16f)); addView(text("Say “yes speed breaker”, “yes pothole” or “no”. Pauses music while asking.", 13f, Pal.dim)) }, lp(0, WRAP, 1f)); addView(switchView(s.voiceHelper) { s.voiceHelper = it }) })
