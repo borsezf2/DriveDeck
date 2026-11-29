@@ -61,6 +61,17 @@ class RoadSettingsActivity : Base() {
             addView(segmented(listOf("Banner", "+ Beep", "+ Voice"), s.alertStyle) { s.alertStyle = it })
             addView(text("“Speed breaker in 80 metres” · English", 13f, Pal.dim))
             addView(check("Only warn for hazards seen 2+ times or tagged by me", s.onlyConfirmedAlerts) { s.onlyConfirmedAlerts = it })
+            addView(check("Major only: medium+ speed breakers and potholes, plus everything I marked", s.majorOnlyAlerts) { s.majorOnlyAlerts = it })
+            addView(divider())
+            addView(label("Voice helper"))
+            addView(row { addView(col { addView(text("Ask me by voice", 16f)); addView(text("Say “yes speed breaker”, “yes pothole” or “no”. Pauses music while asking.", 13f, Pal.dim)) }, lp(0, WRAP, 1f)); addView(switchView(s.voiceHelper) { s.voiceHelper = it }) })
+            addView(check("Right after a big jerk", s.askAfterJerk) { s.askAfterJerk = it })
+            addView(check("After passing a spot that isn't confirmed yet", s.askAfterPass) { s.askAfterPass = it })
+            addView(check("When a spot I marked felt nothing 3 times (“yes gone” / “no”)", s.askGone) { s.askGone = it })
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                addView(pill("Allow microphone", 0, 46) { requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7) })
+            else if (!Live.micReady) addView(text("Microphone allowed. Open the home screen once so the recorder can use it in the background.", 13f, Pal.warnText))
+            Live.voiceLast?.let { addView(text("Last: $it", 13f, Pal.soft)) }
         }
 
         column("AUTO-DETECTION", Pal.accent) {
@@ -68,10 +79,11 @@ class RoadSettingsActivity : Base() {
             val base = 0.75f - 0.5f * (s.sensitivity / 100f)
             val tv = text(if (s.autoTuned > 0) String.format(Locale.US, "Auto-tuned · %.2f g", base * s.autoTuned) else String.format(Locale.US, "%.2f g", base), 14f, Pal.accent)
             addView(row { addView(text("Sensitivity", 16f), lp(0, WRAP, 1f)); addView(tv) })
-            addView(slider(100, s.sensitivity) { s.sensitivity = it; tv.text = String.format(Locale.US, "%.2f g", (0.75f - 0.5f * it / 100f) * (if (s.autoTuned > 0) s.autoTuned else 1f)) })
+            addView(slider(100, s.sensitivity) { s.sensitivity = it; tv.text = String.format(Locale.US, "%.2f g", (0.75f - 0.5f * it / 100f) * (if (s.autoTuned > 0) s.autoTuned else 1f)); rescoreSoon() })
             addView(row { addView(text("Fewer false alarms", 12f, Pal.dim), lp(0, WRAP, 1f)); addView(text("Catch small bumps", 12f, Pal.dim)) })
             addView(row { addView(text("Ignore below", 15f), lp(0, WRAP, 1f)); addView(stepper("${s.minSpeed} km/h", { s.minSpeed = (s.minSpeed - 5).coerceAtLeast(5); "${s.minSpeed} km/h" }, { s.minSpeed = (s.minSpeed + 5).coerceAtMost(40); "${s.minSpeed} km/h" })) })
-            addView(row { addView(text("Vehicle", 15f), lp(0, WRAP, 1f)); addView(chooser(listOf("Hatchback · soft", "Sedan", "SUV · firm", "Two-wheeler"), s.vehicle) { s.vehicle = it }) })
+            addView(row { addView(text("Vehicle", 15f), lp(0, WRAP, 1f)); addView(chooser(listOf("Hatchback · soft", "Sedan", "SUV · firm", "Two-wheeler"), s.vehicle) { s.vehicle = it; rescoreSoon() }) })
+            addView(text("Changing sensitivity also re-checks every past jerk: weaker ones are hidden (not deleted) and road colours adjust.", 12f, Pal.dim))
             addView(check("Ignore screen taps, holder knocks, door slams and parked time", s.ignoreNoise) { s.ignoreNoise = it })
             addView(divider())
             addView(label("Clustering"))
@@ -116,6 +128,19 @@ class RoadSettingsActivity : Base() {
         }
         root.addView(cols, lp(MATCH, 0, 1f))
         setContentView(root)
+    }
+
+    private val rescoreRun = Runnable {
+        Thread {
+            val (hid, shown) = Clusterer.rescore()
+            App.main.post { if (hid + shown > 0) toast("Re-checked past jerks: $hid hidden, $shown back") }
+        }.start()
+    }
+    private fun rescoreSoon() { App.main.removeCallbacks(rescoreRun); App.main.postDelayed(rescoreRun, 900) }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        RecordingService.send(this, RecordingService.ACTION_MIC); build()
     }
 
     private fun dirSize(f: File): Long = if (!f.exists()) 0 else f.walkTopDown().filter { it.isFile }.sumOf { it.length() }

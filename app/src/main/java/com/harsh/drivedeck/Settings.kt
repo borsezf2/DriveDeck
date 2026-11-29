@@ -73,6 +73,14 @@ class Settings(context: Context) {
     var keepRawDays get() = i("keep_raw", 90); set(v) = put("keep_raw", v)
     var heatLimit get() = i("heat_limit", 45); set(v) = put("heat_limit", v)
 
+    // ---- voice helper
+    var voiceHelper get() = b("voice_helper", true); set(v) = put("voice_helper", v)
+    var askAfterJerk get() = b("ask_jerk", true); set(v) = put("ask_jerk", v)
+    var askAfterPass get() = b("ask_pass", true); set(v) = put("ask_pass", v)
+    var askGone get() = b("ask_gone", true); set(v) = put("ask_gone", v)
+    var majorOnlyAlerts get() = b("major_only", true); set(v) = put("major_only", v)
+    var headingUp get() = b("heading_up", true); set(v) = put("heading_up", v)
+
     // ---- calibration (device-frame unit vectors)
     fun getVec(k: String): FloatArray? {
         val v = s(k, null) ?: return null

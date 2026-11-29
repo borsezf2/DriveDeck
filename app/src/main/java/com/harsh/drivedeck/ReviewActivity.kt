@@ -17,7 +17,7 @@ class ReviewActivity : Base() {
     private lateinit var list: LinearLayout
     private lateinit var learn: LinearLayout
     private var filter = 0
-    private val filters = listOf("Needs review", "Low confidence", "My quick tags", "Reviewed", "Ignored")
+    private val filters = listOf("Needs review", "Low confidence", "My quick tags", "Reviewed", "Ignored", "Below sensitivity")
     private lateinit var chips: LinearLayout
     private val df = SimpleDateFormat("d MMM · h:mm a", Locale.getDefault())
 
@@ -47,9 +47,10 @@ class ReviewActivity : Base() {
     private fun query(): List<Event> = when (filter) {
         0 -> App.db.events("status='pending'")
         1 -> App.db.events("status='pending' AND source='auto'").filter { it.confidence < 0.7f }
-        2 -> App.db.events("source='manual'")
-        3 -> App.db.events("status IN ('confirmed','rejected') AND source='auto'")
-        else -> App.db.events("status='ignored'")
+        2 -> App.db.events("source IN ('manual','voice')")
+        3 -> App.db.events("status IN ('confirmed','rejected') AND source IN ('auto','voice')")
+        4 -> App.db.events("status='ignored'")
+        else -> App.db.events("status='filtered'")
     }
 
     private fun render() {
@@ -59,7 +60,8 @@ class ReviewActivity : Base() {
             App.db.events("status='pending' AND source='auto'").count { it.confidence < 0.7f },
             App.db.count("SELECT COUNT(*) FROM events WHERE source='manual'"),
             -1,
-            App.db.count("SELECT COUNT(*) FROM events WHERE status='ignored'"))
+            App.db.count("SELECT COUNT(*) FROM events WHERE status='ignored'"),
+            App.db.count("SELECT COUNT(*) FROM events WHERE status='filtered'"))
         filters.forEachIndexed { i, f -> chips.addView(chip(if (counts[i] >= 0) "$f · ${counts[i]}" else f, i == filter) { filter = i; render() }) }
         Live.pendingReview = counts[0]
         list.removeAllViews()
@@ -76,7 +78,7 @@ class ReviewActivity : Base() {
         Thread { val w = EventWindow.load(EventWindow.file(e.id)); App.main.post { if (w != null) { tv.data = w.vertical; tv.spanStart = w.markStart; tv.spanEnd = w.markEnd } } }.start()
         addView(FrameLayout(context).apply { background = rounded(Pal.bg, dpf(10f)); setPadding(dp(4), dp(4), dp(4), dp(4)); addView(tv) }, LinearLayout.LayoutParams(dp(150), dp(52)))
         addView(col {
-            addView(text("${if (e.source == "manual") "Your tag: " else ""}${HazardType.name(e.type)} · ${severityName(e.severity)}", 17f, lines = 1))
+            addView(text("${if (e.source == "manual") "Your tag: " else if (e.source == "voice") "★ Your voice: " else ""}${HazardType.name(e.type)} · ${severityName(e.severity)}", 17f, lines = 1))
             addView(text("${df.format(Date(e.t))} · ${e.speed.roundToInt()} km/h${e.reason?.let { " · ignored: $it" } ?: ""}", 13f, Pal.dim, lines = 1))
         }, LinearLayout.LayoutParams(0, WRAP, 1f))
         addView(col {

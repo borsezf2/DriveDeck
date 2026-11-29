@@ -8,6 +8,22 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sqrt
 
+/** Detection thresholds, shared by live detection and by re-scoring old data when sensitivity changes. */
+object Thresholds {
+    fun vehicle(s: Settings) = when (s.vehicle) { 1 -> 1.0f; 2 -> 1.15f; 3 -> 1.4f; else -> 0.95f }
+    /** 0.6 (most sensitive) .. 1.6 (least), 1.0 at the default 55. */
+    fun sensitivityScale(s: Settings) = (0.75f - 0.5f * (s.sensitivity / 100f)) / (0.75f - 0.5f * 0.55f)
+    fun jerk(s: Settings, speedKmh: Float): Float {
+        val base = 0.75f - 0.5f * (s.sensitivity / 100f)
+        val tune = if (s.autoTuned > 0) s.autoTuned else 1f
+        val speedScale = 0.7f + 0.3f * (speedKmh / 40f).coerceIn(0.5f, 2f)
+        return base * tune * speedScale * vehicle(s)
+    }
+    fun rough(s: Settings, speedKmh: Float) = 0.10f * vehicle(s) * sensitivityScale(s) * (0.8f + 0.2f * (speedKmh / 40f).coerceIn(0.5f, 2f))
+    /** A "big" jerk worth asking about: clearly above the line. */
+    fun big(s: Settings, speedKmh: Float) = jerk(s, speedKmh) * 1.6f
+}
+
 /** A finished jerk, before it is stored. Window arrays cover 3 s before to 3 s after. */
 class Jerk(
     val t: Long, val speedKmh: Float, val slowed: Float, val peakUp: Float, val peakDown: Float, val duration: Float,
@@ -60,14 +76,8 @@ class Detector(private val s: Settings, val rate: Int, private val onJerk: (Jerk
 
     val rms get() = sqrt(rmsSum / rmsWin.size).toFloat()
 
-    private fun vehicleFactor() = when (s.vehicle) { 1 -> 1.0f; 2 -> 1.15f; 3 -> 1.4f; else -> 0.95f }
-
-    fun threshold(speedKmh: Float): Float {
-        val base = 0.75f - 0.5f * (s.sensitivity / 100f)
-        val tune = if (s.autoTuned > 0) s.autoTuned else 1f
-        val speedScale = 0.7f + 0.3f * (speedKmh / 40f).coerceIn(0.5f, 2f)
-        return base * tune * speedScale * vehicleFactor()
-    }
+    private fun vehicleFactor() = Thresholds.vehicle(s)
+    fun threshold(speedKmh: Float): Float = Thresholds.jerk(s, speedKmh)
 
     /** One car-frame sample. */
     fun add(v: Float, fwd: Float, pitch: Float, speedKmh: Float, speedMs: Double) {
@@ -111,7 +121,7 @@ class Detector(private val s: Settings, val rate: Int, private val onJerk: (Jerk
 
         // rough road: sustained high RMS for 3 s
         val rr = rms
-        val roughThr = 0.10f * vehicleFactor() * (0.8f + 0.2f * (speedKmh / 40f).coerceIn(0.5f, 2f))
+        val roughThr = Thresholds.rough(s, speedKmh)
         if (moving && rr > roughThr) {
             if (roughSince < 0) { roughSince = sample; roughMeters = 0.0; roughStartSample = sample }
             roughQuietSince = -1

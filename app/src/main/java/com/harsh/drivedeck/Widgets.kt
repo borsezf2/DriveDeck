@@ -144,7 +144,7 @@ class NextHazardWidget(a: Activity, s: WidgetSpec) : HomeWidget(a, s) {
         iconV.setColorFilter(if (c.type == HazardType.BUMP) Pal.onWarn else 0xFFFFFFFF.toInt())
         title.text = HazardType.name(c.type)
         val mark = when (c.markings) { 1 -> "Marked · "; 2 -> "Unmarked · "; else -> "" }
-        sub.text = "$mark${severityName(c.severity)} · seen ${c.hits}× · ${(c.confidence * 100).roundToInt()}% sure"
+        sub.text = if (c.mine) "★ Marked by you · ${mark}${severityName(c.severity)}" else "$mark${severityName(c.severity)} · seen ${c.hits}× · ${(c.confidence * 100).roundToInt()}% sure"
         val m = max(0.0, next.along)
         if (m < 1000) { dist.text = "${(m / 10).roundToInt() * 10}"; unit.text = "m" } else { dist.text = String.format(java.util.Locale.US, "%.1f", m / 1000); unit.text = "km" }
         dist.setTextColor(if (near) Pal.warnText else Pal.text); unit.setTextColor(if (near) Pal.warnText else Pal.text)
@@ -258,6 +258,7 @@ class MapWidget(a: Activity, s: WidgetSpec) : HomeWidget(a, s) {
     }
     override fun refresh() {
         map.zoom = spec.opts.optDouble("zoom", 16.5)
+        map.headingUp = App.settings.headingUp
         if (Live.lat != 0.0) map.setYou(Live.lat, Live.lon, Live.heading, Live.acc)
         val now = System.currentTimeMillis()
         if (now - lastLoad > 15_000 && Live.lat != 0.0) {
@@ -266,7 +267,7 @@ class MapWidget(a: Activity, s: WidgetSpec) : HomeWidget(a, s) {
             Thread {
                 val dLat = Geo.latSpan(2000.0); val dLon = Geo.lonSpan(lat, 2000.0)
                 val lines = TileMapView.qualityLines(lat - dLat, lat + dLat, lon - dLon, lon + dLon)
-                val pins = App.db.clustersNear(lat, lon, 2000.0).filter { it.state != "fading" }.map { MapPin(it.id, it.lat, it.lon, it.type, it.state == "candidate") }
+                val pins = App.db.clustersNear(lat, lon, 2000.0).filter { it.state != "fading" }.map { MapPin(it.id, it.lat, it.lon, it.type, it.state == "candidate" && !it.mine, mine = it.mine) }
                 App.main.post { map.lines = lines; map.pins = pins }
             }.start()
         }
@@ -412,7 +413,8 @@ class RoadScoreWidget(a: Activity, s: WidgetSpec) : HomeWidget(a, s) {
     override fun refresh() {
         val r = Live.roughNow
         if (!Live.recording) { grade.text = "--"; desc.text = "Starts when you drive"; return }
-        val (g, d) = when { r < 0.05f -> "A" to "Smooth"; r < 0.08f -> "B" to "Mostly smooth"; r < 0.12f -> "C" to "Rough"; r < 0.18f -> "D" to "Very rough"; else -> "E" to "Broken road" }
+        val k = Thresholds.sensitivityScale(App.settings)
+        val (g, d) = when { r < 0.05f * k -> "A" to "Smooth"; r < 0.08f * k -> "B" to "Mostly smooth"; r < 0.12f * k -> "C" to "Rough"; r < 0.18f * k -> "D" to "Very rough"; else -> "E" to "Broken road" }
         grade.text = g; desc.text = d
         grade.setTextColor(TileMapView.roughColor(r))
     }

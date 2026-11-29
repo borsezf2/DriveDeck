@@ -46,6 +46,9 @@ class SetupActivity : Base() {
             Step("Show alerts over other apps", "Hazard banner and the Quick-tag bubble on top of Maps", "Allow", { AndroidSettings.canDrawOverlays(this) }) {
                 startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             },
+            Step("Microphone for voice labels", "So it can hear “yes speed breaker” / “yes pothole” / “no”", "Allow", { has(Manifest.permission.RECORD_AUDIO) }) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 4)
+            },
             Step("Bluetooth for the OBD adapter", "Optional · only if you use an ELM327", "Allow", { Build.VERSION.SDK_INT < 31 || has(Manifest.permission.BLUETOOTH_CONNECT) }) {
                 if (Build.VERSION.SDK_INT >= 31) requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 3)
             }
@@ -103,7 +106,8 @@ class SetupActivity : Base() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        App.startService(); if (requestCode == 3) RecordingService.send(this, RecordingService.ACTION_OBD); render()
+        App.startService(); if (requestCode == 3) RecordingService.send(this, RecordingService.ACTION_OBD)
+        if (requestCode == 4) RecordingService.send(this, RecordingService.ACTION_MIC); render()
     }
 
     private fun isHome(): Boolean {

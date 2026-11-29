@@ -33,21 +33,23 @@ data class Cluster(
     var state: String = "candidate", var bearing: Float = 0f, var bothWays: Boolean = false,
     var created: Long = 0, var lastSeen: Long = 0, var lastHit: Long = 0, var locked: Boolean = false,
     var userType: String? = null, var severity: Int = 1, var markings: Int = 0, var alerts: Int = 0,
-    var lengthM: Float = 0f, var hitWeight: Double = 0.0, var manual: Int = 0
+    var lengthM: Float = 0f, var hitWeight: Double = 0.0, var manual: Int = 0, var voice: Int = 0
 ) {
+    /** Confirmed by you by voice (or by hand on screen): top priority, never fades on its own. */
+    val mine get() = voice > 0
     /** Beta-style confidence: hits push it up, misses and rejections pull it down. */
     val confidence: Double get() {
-        if (locked) return 0.99
+        if (locked || voice > 0) return 0.99
         val a = 0.3 + hitWeight + 2.0 * confirms + 1.2 * manual
         val b = 1.0 + 0.8 * misses + 3.0 * rejects
         return a / (a + b)
     }
-    val alive get() = state != "removed" && state != "rejected"
+    val alive get() = state != "removed" && state != "rejected" && state != "filtered"
 }
 
 data class Pass(val id: Long, val clusterId: Long, val driveId: Long, val t: Long, val hit: Boolean, val eventId: Long, val lat: Double, val lon: Double, val conf: Float)
 
-class Db(context: Context) : SQLiteOpenHelper(context, "drivedeck.db", null, 1) {
+class Db(context: Context) : SQLiteOpenHelper(context, "drivedeck.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE drives(id INTEGER PRIMARY KEY AUTOINCREMENT, start INTEGER, end_t INTEGER, meters REAL,
@@ -63,14 +65,16 @@ class Db(context: Context) : SQLiteOpenHelper(context, "drivedeck.db", null, 1) 
         db.execSQL("""CREATE TABLE clusters(id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, lat REAL, lon REAL, sumW REAL, acc REAL,
             hits INTEGER, misses INTEGER, consecMisses INTEGER, rejects INTEGER, confirms INTEGER, votes TEXT, state TEXT,
             bearing REAL, bothWays INTEGER, created INTEGER, lastSeen INTEGER, lastHit INTEGER, locked INTEGER, userType TEXT,
-            severity INTEGER, markings INTEGER, alerts INTEGER, lengthM REAL, hitWeight REAL, manual INTEGER)""")
+            severity INTEGER, markings INTEGER, alerts INTEGER, lengthM REAL, hitWeight REAL, manual INTEGER, voice INTEGER DEFAULT 0)""")
         db.execSQL("CREATE INDEX clusters_geo ON clusters(lat, lon)")
         db.execSQL("""CREATE TABLE passes(id INTEGER PRIMARY KEY AUTOINCREMENT, clusterId INTEGER, driveId INTEGER, t INTEGER, hit INTEGER,
             eventId INTEGER, lat REAL, lon REAL, conf REAL)""")
         db.execSQL("CREATE INDEX passes_c ON passes(clusterId)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) db.execSQL("ALTER TABLE clusters ADD COLUMN voice INTEGER DEFAULT 0")
+    }
 
     private fun Cursor.d(c: String) = getDouble(getColumnIndexOrThrow(c))
     private fun Cursor.f(c: String) = getFloat(getColumnIndexOrThrow(c))
@@ -171,7 +175,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "drivedeck.db", null, 1) 
         put("votes", JSONObject(c.votes as Map<*, *>).toString()); put("state", c.state); put("bearing", c.bearing)
         put("bothWays", if (c.bothWays) 1 else 0); put("created", c.created); put("lastSeen", c.lastSeen); put("lastHit", c.lastHit)
         put("locked", if (c.locked) 1 else 0); put("userType", c.userType); put("severity", c.severity); put("markings", c.markings)
-        put("alerts", c.alerts); put("lengthM", c.lengthM); put("hitWeight", c.hitWeight); put("manual", c.manual)
+        put("alerts", c.alerts); put("lengthM", c.lengthM); put("hitWeight", c.hitWeight); put("manual", c.manual); put("voice", c.voice)
     }
 
     fun insertCluster(c: Cluster): Long { c.id = writableDatabase.insert("clusters", null, clValues(c)); return c.id }
@@ -186,7 +190,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "drivedeck.db", null, 1) 
         try { val j = JSONObject(s("votes") ?: "{}"); j.keys().forEach { k -> votes[k] = j.getInt(k) } } catch (_: Exception) {}
         return Cluster(l("id"), s("type") ?: "other", d("lat"), d("lon"), d("sumW"), f("acc"), i("hits"), i("misses"), i("consecMisses"),
             i("rejects"), i("confirms"), votes, s("state") ?: "candidate", f("bearing"), i("bothWays") == 1, l("created"), l("lastSeen"),
-            l("lastHit"), i("locked") == 1, s("userType"), i("severity"), i("markings"), i("alerts"), f("lengthM"), d("hitWeight"), i("manual"))
+            l("lastHit"), i("locked") == 1, s("userType"), i("severity"), i("markings"), i("alerts"), f("lengthM"), d("hitWeight"), i("manual"), i("voice"))
     }
 
     fun clusters(where: String = "1", args: Array<String> = emptyArray(), limit: Int = 5000): List<Cluster> =
@@ -198,9 +202,12 @@ class Db(context: Context) : SQLiteOpenHelper(context, "drivedeck.db", null, 1) 
 
     fun clustersNear(lat: Double, lon: Double, meters: Double): List<Cluster> {
         val dLat = Geo.latSpan(meters); val dLon = Geo.lonSpan(lat, meters)
-        return clusters("lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND state NOT IN ('removed','rejected')",
+        return clusters("lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND state NOT IN ('removed','rejected','filtered')",
             arrayOf((lat - dLat).toString(), (lat + dLat).toString(), (lon - dLon).toString(), (lon + dLon).toString()))
     }
+
+    /** Includes hidden ('filtered') ones, for rescoring. */
+    fun allClusters(): List<Cluster> = clusters("state NOT IN ('removed','rejected')")
 
     // ---------------------------------------------------------------- passes
     fun addPass(clusterId: Long, driveId: Long, t: Long, hit: Boolean, eventId: Long, lat: Double, lon: Double, conf: Float) {

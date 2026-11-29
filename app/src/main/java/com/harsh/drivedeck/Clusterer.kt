@@ -59,7 +59,7 @@ object Clusterer {
     }
 
     fun miss(c: Cluster, driveId: Long, t: Long, lat: Double, lon: Double) {
-        if (c.locked) return
+        if (c.locked && !c.mine) return
         c.misses++; c.consecMisses++; c.lastSeen = t
         updateState(c)
         db.updateCluster(c)
@@ -70,6 +70,8 @@ object Clusterer {
         val fade = s.fadeMisses
         c.state = when {
             c.state == "rejected" -> "rejected"
+            c.state == "removed" && c.mine -> "removed"
+            c.mine -> "confirmed"          // your voice labels never fade on their own
             c.locked -> "confirmed"
             c.consecMisses >= fade + 3 -> "removed"
             c.consecMisses >= fade -> "fading"
@@ -144,5 +146,47 @@ object Clusterer {
         c.type = c.userType ?: c.votes.maxByOrNull { it.value }?.key ?: c.type
         updateState(c); db.updateCluster(c)
         return true
+    }
+
+    /** You said "yes speed breaker" / "yes pothole": top-priority label. */
+    fun voiceLabel(c: Cluster, type: String) {
+        c.voice++; c.userType = type; c.type = type; c.consecMisses = 0
+        c.votes[type] = (c.votes[type] ?: 0) + 2
+        c.lastHit = System.currentTimeMillis(); c.lastSeen = c.lastHit
+        if (c.state == "filtered" || c.state == "fading") c.state = "confirmed"
+        updateState(c); db.updateCluster(c)
+    }
+
+    /**
+     * Re-check every past automatic jerk against the current sensitivity:
+     * ones now below the line are hidden ('filtered'), ones above it come back.
+     * Clusters are rebuilt from what remains. Nothing is deleted, so it is fully reversible.
+     */
+    fun rescore(): Pair<Int, Int> {
+        val evs = db.events("source='auto' AND status IN ('pending','filtered')", emptyArray(), "t ASC", 100000)
+        var hidden = 0; var shown = 0
+        for (e in evs) {
+            val m = maxOf(e.peakUp, -e.peakDown)
+            val thr = if (e.type == HazardType.ROUGH && e.lengthM > 0) Thresholds.jerk(s, e.speed) * 0.5f else Thresholds.jerk(s, e.speed)
+            val below = m < thr
+            if (below && e.status == "pending") { e.status = "filtered"; db.updateEvent(e); hidden++ }
+            else if (!below && e.status == "filtered") { e.status = "pending"; db.updateEvent(e); shown++ }
+        }
+        for (c in db.allClusters()) {
+            if (c.mine || c.manual > 0 || c.locked) continue
+            val ce = db.events("clusterId=?", arrayOf(c.id.toString()), "t ASC", 10000).filter { it.status == "pending" || it.status == "confirmed" }
+            c.hits = ce.size
+            c.votes.clear(); ce.forEach { c.votes[it.type] = (c.votes[it.type] ?: 0) + 1 }
+            c.hitWeight = ce.filter { it.source == "auto" }.sumOf { weight(it) }
+            if (ce.isEmpty()) c.state = "filtered"
+            else {
+                if (c.state == "filtered") c.state = "candidate"
+                c.type = c.userType ?: c.votes.maxByOrNull { it.value }?.key ?: c.type
+                updateState(c)
+            }
+            db.updateCluster(c)
+        }
+        Live.pendingReview = db.count("SELECT COUNT(*) FROM events WHERE status='pending'")
+        return hidden to shown
     }
 }

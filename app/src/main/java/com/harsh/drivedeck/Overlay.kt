@@ -36,11 +36,13 @@ class Overlay(private val ctx: Context) {
     fun update() {
         if (!allowed() || Live.homeVisible) { hideAll(); return }
         val a = Live.activeAlert
-        if (a != null) showBanner(a) else hideBanner()
+        val vp = Live.voicePrompt
+        if (vp != null) showListen(vp) else if (a != null) showBanner(a) else hideBanner()
         if (Live.recording || Live.ahead.isNotEmpty()) showBubble() else hideBubble()
     }
 
     private fun showBanner(a: Ahead) {
+        if (listenView != null) hideBanner()
         if (banner == null) {
             val v = ctx.row(14) {
                 setPadding(ctx.dp(20), ctx.dp(10), ctx.dp(12), ctx.dp(10))
@@ -69,12 +71,25 @@ class Overlay(private val ctx: Context) {
         val c = a.cluster
         bannerFor = c.id
         bannerTitle?.text = HazardType.name(c.type)
-        bannerSub?.text = "${if (c.markings == 2) "unmarked · " else if (c.markings == 1) "marked · " else ""}seen ${c.hits}×"
+        bannerSub?.text = if (c.mine) "★ marked by you" else "${if (c.markings == 2) "unmarked · " else if (c.markings == 1) "marked · " else ""}seen ${c.hits}×"
         bannerDist?.text = "${(a.along / 10).roundToInt().coerceAtLeast(0) * 10} m"
         (banner?.findViewWithTag<ImageView>("icon"))?.setImageResource(hazardIcon(c.type))
     }
 
-    private fun hideBanner() { banner?.let { try { wm.removeView(it) } catch (_: Exception) {} }; banner = null }
+    private var listenView: TextView? = null
+    private fun showListen(text: String) {
+        if (banner != null && listenView == null) hideBanner()
+        if (banner == null) {
+            val tv = ctx.text(text, 22f, Pal.onAccent, bold = true).apply {
+                setPadding(ctx.dp(24), ctx.dp(18), ctx.dp(24), ctx.dp(18)); background = rounded(Pal.accent, ctx.dpf(24f)); elevation = ctx.dpf(12f)
+            }
+            val p = params(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { y = ctx.dp(110) }
+            try { wm.addView(tv, p); banner = tv; listenView = tv } catch (_: Exception) { return }
+        }
+        listenView?.text = "🎤  $text"
+    }
+
+    private fun hideBanner() { banner?.let { try { wm.removeView(it) } catch (_: Exception) {} }; banner = null; listenView = null }
 
     private fun showBubble() {
         if (bubble != null) return

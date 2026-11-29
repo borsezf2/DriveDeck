@@ -60,6 +60,8 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
     private var tone: ToneGenerator? = null
     private var overlay: Overlay? = null
     private var obd: ObdManager? = null
+    private var voice: VoiceAgent? = null
+    private val headsUp = HashSet<Long>()
 
     private val gyro = floatArrayOf(0f, 0f, 0f)
     private var sampleRate = 100
@@ -126,6 +128,7 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
         tts = TextToSpeech(this) { st -> ttsReady = st == TextToSpeech.SUCCESS; if (ttsReady) tts?.language = Locale("en", "IN") }
         try { tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 90) } catch (_: Exception) {}
         overlay = Overlay(this)
+        voice = VoiceAgent(this) { if (ttsReady) tts else null }.also { it.micAllowed = { Live.micReady } }
         restartObd()
         refreshToday()
         main.postDelayed(tick, 1000)
@@ -141,6 +144,7 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
             ACTION_SENSORS -> { unregisterSensors(); registerSensors() }
             ACTION_CODES -> obd?.codesRequested = true
             ACTION_RECAL -> { cal.reset(); Live.upOk = false; Live.fwdProgress = 0f }
+            ACTION_MIC -> startAsForeground()
         }
         startLocation()
         return START_STICKY
@@ -154,6 +158,7 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
         try { lm?.removeUpdates(this) } catch (_: Exception) {}
         try { unregisterReceiver(powerRx) } catch (_: Exception) {}
         obd?.stop()
+        voice?.destroy()
         tts?.shutdown()
         overlay?.hideAll()
         main.removeCallbacks(tick)
@@ -191,16 +196,22 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
             .build()
     }
 
+    /** Location always; microphone too when allowed (needed to hear voice answers while Maps is on screen). */
     private fun startAsForeground() {
         val n = buildNotification()
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val hasLoc = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                startForeground(NOTIF_ID, n, if (hasLoc) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
-            } else startForeground(NOTIF_ID, n)
-        } catch (e: Exception) {
-            try { startForeground(NOTIF_ID, n) } catch (_: Exception) {}
+        val hasLoc = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val loc = if (hasLoc) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+        val mic = if (hasMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+        for (types in listOf(loc or mic, loc)) {
+            try {
+                startForeground(NOTIF_ID, n, types)
+                Live.micReady = hasMic && (types and mic) != 0 || (hasMic && Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+                return
+            } catch (_: Exception) { }
         }
+        Live.micReady = false
+        try { startForeground(NOTIF_ID, n) } catch (_: Exception) {}
     }
 
     private var lastNotif = 0L
@@ -420,6 +431,9 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
         Live.lastJerkEventId = e.id; Live.lastJerkAt = System.currentTimeMillis()
         val c = Clusterer.add(e, Live.driveId)
         if (c.state == "confirmed" && c.hits == s.confirmHits) driveNew++
+        val big = maxOf(j.peakUp, -j.peakDown) >= Thresholds.big(s, j.speedKmh)
+        if (s.askAfterJerk && big && !c.mine && !j.rough && (e.type == HazardType.BUMP || e.type == HazardType.HOLE))
+            voice?.enqueue(VoiceAgent.Ask(VoiceAgent.Kind.JERK, c.id, e.id, e.type))
         nearbyAt = 0
         refreshToday()
         Live.changed()
@@ -485,19 +499,33 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
                 if (d < 40) { if (ap == null || d < ap.first) approach[c.id] = d to now }
                 else if (ap != null && d > ap.first + 25) {
                     approach.remove(c.id); alerted.remove(c.id)
+                    headsUp.remove(c.id)
                     val gotHit = c.lastHit >= ap.second - 15_000
                     val fresh = db.cluster(c.id)
+                    val bumpOrHole = c.type == HazardType.BUMP || c.type == HazardType.HOLE
                     if (fresh != null && !gotHit && fresh.lastHit < ap.second - 15_000 && ap.first < 12 + c.acc && c.type in listOf(HazardType.BUMP, HazardType.HOLE, HazardType.ROUGH)) {
                         Clusterer.miss(fresh, Live.driveId, ap.second, lat, lon)
                         nearbyAt = 0
+                        if (fresh.mine && fresh.consecMisses >= 3 && s.askGone) voice?.enqueue(VoiceAgent.Ask(VoiceAgent.Kind.GONE, fresh.id, 0, fresh.type))
                     }
+                    if (fresh != null && !fresh.mine && bumpOrHole && fresh.severity >= 1 && s.askAfterPass && ap.first < 15 + c.acc && fresh.state != "rejected")
+                        voice?.enqueue(VoiceAgent.Ask(VoiceAgent.Kind.PASS, fresh.id, 0, fresh.type))
                 }
             }
             if (!moving || along < -10 || along > 1500 || cross > 25 + c.acc || !dirOk) continue
             if (c.state == "fading" || c.state == "removed" || c.state == "rejected") continue
-            if (c.type !in types) continue
-            val ok = c.state == "confirmed" || c.manual > 0 || (!s.onlyConfirmedAlerts && c.state == "likely") || (s.onlyConfirmedAlerts && c.hits >= 2 && c.state == "likely")
-            if (!ok) continue
+            if (c.type !in types && !c.mine) continue
+            val major = c.mine || c.manual > 0 || ((c.type == HazardType.BUMP || c.type == HazardType.HOLE) && c.severity >= 1)
+            if (s.majorOnlyAlerts && !major) continue
+            val ok = c.mine || c.state == "confirmed" || c.manual > 0 || (!s.onlyConfirmedAlerts && c.state == "likely") || (s.onlyConfirmedAlerts && c.hits >= 2 && c.state == "likely")
+            if (!ok) {
+                // unconfirmed spot coming up: a short heads-up, then a question after we pass it
+                if (s.voiceHelper && s.askAfterPass && (c.type == HazardType.BUMP || c.type == HazardType.HOLE) && along in 20.0..alertDistance() && c.id !in headsUp && ttsReady && Live.voicePrompt == null) {
+                    headsUp += c.id
+                    tts?.speak("Possible ${HazardType.spoken(c.type).lowercase()} ahead", TextToSpeech.QUEUE_ADD, null, "hu${c.id}")
+                }
+                continue
+            }
             ahead += Ahead(c, along, cross)
         }
         ahead.sortBy { it.along }
@@ -520,7 +548,7 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
         if (style >= 1) tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 250)
         if (style >= 2 && ttsReady) {
             val m = (a.along / 10).roundToInt() * 10
-            val phrase = "${HazardType.spoken(c.type)} in $m metres"
+            val phrase = (if (c.mine) "Your marked " + HazardType.spoken(c.type).lowercase() else HazardType.spoken(c.type)) + " in $m metres"
             main.postDelayed({ tts?.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "alert${c.id}") }, if (style >= 1) 300 else 0)
         }
     }
@@ -591,6 +619,7 @@ class RecordingService : Service(), SensorEventListener, LocationListener, ObdMa
         const val ACTION_SENSORS = "sensors"
         const val ACTION_CODES = "codes"
         const val ACTION_RECAL = "recal"
+        const val ACTION_MIC = "mic"
         @Volatile var instance: RecordingService? = null
 
         fun send(ctx: Context, action: String) {

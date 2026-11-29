@@ -23,6 +23,9 @@ class RoadMapActivity : Base() {
     private var colourRoads = true
     private var all: List<Cluster> = emptyList()
     private var pickFor = 0L
+    private lateinit var compass: TextView
+    private val liveL: () -> Unit = { if (Live.lat != 0.0) map.setYou(Live.lat, Live.lon, Live.heading, Live.acc) }
+    private fun updateCompass() { compass.text = if (map.headingUp) "▲" else "N"; compass.rotation = 0f; compass.setTextColor(if (map.headingUp) Pal.accent else Pal.text) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,8 +69,17 @@ class RoadMapActivity : Base() {
         val mapBox = FrameLayout(this).apply {
             background = rounded(0xFF0E131B.toInt(), dpf(24f)); clipToOutline = true
             addView(map)
-            addView(iconButton(R.drawable.ic_target, "Centre on me", 48, 0xEB151A24.toInt(), Pal.accent) { map.follow = true; if (Live.lat != 0.0) map.centerOn(Live.lat, Live.lon) },
+            addView(iconButton(R.drawable.ic_target, "Centre on me", 48, 0xEB151A24.toInt(), Pal.accent) { map.follow = true; if (Live.lat != 0.0) map.setYou(Live.lat, Live.lon, Live.heading, Live.acc) },
                 FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(16), dp(16), 0) })
+            compass = text("N", 16f, Pal.text, bold = true).apply {
+                gravity = Gravity.CENTER; background = rounded(0xEB151A24.toInt(), dpf(24f)); contentDescription = "North up or direction up"
+                setOnClickListener {
+                    App.settings.headingUp = !App.settings.headingUp; map.headingUp = App.settings.headingUp
+                    if (map.headingUp) { map.follow = true; map.setYou(Live.lat, Live.lon, Live.heading, Live.acc) }
+                    toast(if (map.headingUp) "Map turns with you" else "North up"); updateCompass()
+                }
+            }
+            addView(compass, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(72), dp(16), 0) })
             addView(card, FrameLayout.LayoutParams(dp(320), WRAP, Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(16), 0, 0, dp(40)) })
             if (pickFor > 0) addView(text("+", 44f, Pal.text).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(dp(60), dp(60), Gravity.CENTER))
         }
@@ -84,6 +96,9 @@ class RoadMapActivity : Base() {
         } else listBox = col()
         setContentView(root)
 
+        map.headingUp = App.settings.headingUp && pickFor == 0L
+        map.onBearingChanged = { b -> if (map.headingUp) compass.rotation = -b }
+        updateCompass()
         map.onPinTap = { p -> showCard(all.firstOrNull { it.id == p.id }) }
         map.onMapTap = { _, _ -> card.visibility = View.GONE; map.selectedPin = 0 }
         map.onUserMoved = { loadLinesSoon() }
@@ -98,7 +113,7 @@ class RoadMapActivity : Base() {
 
     private fun load() {
         Thread {
-            val list = App.db.clusters("state NOT IN ('removed','rejected')")
+            val list = App.db.clusters("state NOT IN ('removed','rejected','filtered')")
             App.main.post { all = list; render() }
         }.start()
         loadLines()
@@ -121,9 +136,9 @@ class RoadMapActivity : Base() {
 
     private fun render() {
         val vis = all.filter { bucket(it.type) in show }.filter {
-            when (source) { 1 -> it.manual == 0; 2 -> it.manual > 0; else -> true }
+            when (source) { 1 -> it.manual == 0 && !it.mine; 2 -> it.manual > 0 || it.mine; else -> true }
         }
-        map.pins = vis.map { MapPin(it.id, it.lat, it.lon, it.type, it.state == "candidate" || it.state == "fading") }
+        map.pins = vis.map { MapPin(it.id, it.lat, it.lon, it.type, !it.mine && (it.state == "candidate" || it.state == "fading"), mine = it.mine) }
         for (t in listOf(HazardType.BUMP, HazardType.HOLE, HazardType.ROUGH, "other"))
             window.decorView.findViewWithTag<TextView>("count_$t")?.text = "${all.count { bucket(it.type) == t }}"
         if (pickFor > 0) return
@@ -136,7 +151,7 @@ class RoadMapActivity : Base() {
             listBox.addView(col {
                 setPadding(dp(14), dp(12), dp(14), dp(12)); ripple(Pal.card2, dpf(16f))
                 addView(row { addView(text(HazardType.name(c.type), 15f), lp(0, WRAP, 1f)); addView(text(fmtDist(d), 15f, if (c.id in ahead && d < 200) Pal.warnText else Pal.text, num = true)) })
-                addView(text("${c.state.replaceFirstChar { it.uppercase() }} · seen ${c.hits}×${if (c.manual > 0) " · my tag" else ""}", 13f, Pal.dim))
+                addView(text(if (c.mine) "★ Marked by you" else "${c.state.replaceFirstChar { it.uppercase() }} · seen ${c.hits}×${if (c.manual > 0) " · my tag" else ""}", 13f, if (c.mine) Pal.accent else Pal.dim))
                 setOnClickListener { map.follow = false; map.centerOn(c.lat, c.lon, 18.0); showCard(c) }
             })
         }
@@ -155,7 +170,7 @@ class RoadMapActivity : Base() {
         card.removeAllViews()
         card.addView(row(10) { addView(View(context).apply { background = rounded(hazardColor(c.type), dpf(6f)) }, LinearLayout.LayoutParams(dp(12), dp(12))); addView(text("${HazardType.name(c.type)} · ${severityName(c.severity)}", 18f, bold = true)) })
         val df = SimpleDateFormat("d MMM, h:mm a", Locale.getDefault())
-        card.addView(text("${if (c.manual > 0) "Tagged by you" else "Auto-detected"} · seen ${c.hits}× · ${(c.confidence * 100).toInt()}% sure\nLast ${df.format(Date(c.lastSeen))}", 14f, Pal.dim))
+        card.addView(text("${if (c.mine) "★ Confirmed by your voice" else if (c.manual > 0) "Tagged by you" else "Auto-detected"} · seen ${c.hits}× · ${(c.confidence * 100).toInt()}% sure\nLast ${df.format(Date(c.lastSeen))}", 14f, Pal.dim))
         card.addView(row(8) {
             addView(pill("Open & edit", 0, 44) { startActivity(Intent(this@RoadMapActivity, ClusterDetailActivity::class.java).putExtra("id", c.id)) }, lp(0, WRAP, 1f))
             addView(pill("Fixed now", 1, 44) {
@@ -172,5 +187,6 @@ class RoadMapActivity : Base() {
         toast("Position saved"); finish()
     }
 
-    override fun onResume() { super.onResume(); if (::map.isInitialized && Live.lat != 0.0) map.setYou(Live.lat, Live.lon, Live.heading, Live.acc); if (::map.isInitialized) load() }
+    override fun onResume() { super.onResume(); Live.listen(liveL); if (::map.isInitialized && Live.lat != 0.0) map.setYou(Live.lat, Live.lon, Live.heading, Live.acc); if (::map.isInitialized) load() }
+    override fun onPause() { super.onPause(); Live.unlisten(liveL) }
 }

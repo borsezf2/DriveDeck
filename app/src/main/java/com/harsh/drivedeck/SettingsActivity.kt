@@ -112,6 +112,8 @@ class SettingsActivity : Base() {
             addView(settingRow("Speed source", "Uses the car's own speed when OBD-II is connected, GPS otherwise", text("Automatic", 15f, Pal.dim)))
             addView(divider())
             addView(settingRow("Units", null, text("km/h · metres", 15f, Pal.dim)))
+            addView(divider())
+            addView(settingRow("Map turns with you", "The direction you're driving always points up, with you near the bottom", switchView(s.headingUp) { s.headingUp = it }))
         }
     }
 

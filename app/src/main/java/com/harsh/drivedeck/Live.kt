@@ -40,6 +40,10 @@ object Live {
     @Volatile var pendingReview = 0
 
     @Volatile var homeVisible = false
+    @Volatile var voicePrompt: String? = null
+    @Volatile var listening = false
+    @Volatile var voiceLast: String? = null
+    @Volatile var micReady = false
     @Volatile var lastTouch = 0L
     @Volatile var lastJerkEventId = 0L
     @Volatile var lastJerkAt = 0L

@@ -48,5 +48,6 @@ object Smoke {
                 Clusterer.add(e, drive)
             }
         }
+        db.clusters().firstOrNull { it.type == HazardType.HOLE }?.let { Clusterer.voiceLabel(it, HazardType.HOLE) }
     }
 }

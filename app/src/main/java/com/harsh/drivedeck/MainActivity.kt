@@ -201,8 +201,11 @@ class MainActivity : Base() {
         }
         recChip.setTextColor(if (Live.recording && !Live.paused) Pal.text else Pal.soft)
         val r = Live.roughNow
-        stretchChip.visibility = if (Live.recording) View.VISIBLE else View.GONE
-        val (txt, col) = when { r < 0.07f -> "This stretch: smooth" to Pal.ok; r < 0.13f -> "This stretch: rough" to Pal.amber; else -> "This stretch: very rough" to Pal.red }
+        val k = Thresholds.sensitivityScale(s) * Thresholds.vehicle(s) / 0.95f
+        stretchChip.visibility = if (Live.recording || Live.voicePrompt != null) View.VISIBLE else View.GONE
+        val (txt, col) = when {
+            Live.voicePrompt != null -> "🎤  ${Live.voicePrompt}" to Pal.accent
+            r < 0.07f * k -> "This stretch: smooth" to Pal.ok; r < 0.13f * k -> "This stretch: rough" to Pal.amber; else -> "This stretch: very rough" to Pal.red }
         stretchChip.text = txt; stretchChip.setTextColor(col)
         todayChip.text = "Today  ${Live.todayJerks} jerks · ${Live.todayAlerts} alerts · ${Live.todayNew} new"
         reviewBadge.text = "${Live.pendingReview}"; reviewBadge.visibility = if (Live.pendingReview > 0) View.VISIBLE else View.GONE
@@ -232,6 +235,7 @@ class MainActivity : Base() {
         super.onResume()
         Live.homeVisible = true
         App.startService()
+        if (!Live.micReady && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) RecordingService.send(this, RecordingService.ACTION_MIC)
         Live.listen(liveL)
         App.main.removeCallbacks(tick); App.main.post(tick)
         refreshDock()
@@ -305,12 +309,13 @@ class MainActivity : Base() {
             need += Manifest.permission.ACCESS_FINE_LOCATION; need += Manifest.permission.ACCESS_COARSE_LOCATION
         }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) need += Manifest.permission.POST_NOTIFICATIONS
+        if (s.voiceHelper && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED && !s.sp.getBoolean("asked_mic", false)) { need += Manifest.permission.RECORD_AUDIO; s.put("asked_mic", true) }
         if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 1)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        App.startService()
+        App.startService(); RecordingService.send(this, RecordingService.ACTION_MIC)
     }
 
     companion object { const val REQ_WIDGET = 7 }

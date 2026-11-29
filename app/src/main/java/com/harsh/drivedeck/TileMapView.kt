@@ -30,7 +30,7 @@ import kotlin.math.sinh
 import kotlin.math.tan
 
 data class MapLine(val pts: List<Pair<Double, Double>>, val color: Int, val widthDp: Float = 6f)
-data class MapPin(val id: Long, val lat: Double, val lon: Double, val type: String, val dashed: Boolean = false, val big: Boolean = false)
+data class MapPin(val id: Long, val lat: Double, val lon: Double, val type: String, val dashed: Boolean = false, val big: Boolean = false, val mine: Boolean = false)
 
 /**
  * Minimal OpenStreetMap slippy map: free tiles, cached on disk for offline use, dark-tinted,
@@ -46,6 +46,10 @@ class TileMapView(context: Context) : View(context) {
     var marker: Pair<Double, Double>? = null; set(v) { field = v; invalidate() }
     var selectedPin = 0L; set(v) { field = v; invalidate() }
     var interactive = true
+    /** Map rotation in degrees: with heading-up on, the direction you drive points to the top of the screen. */
+    var bearing = 0f
+    var headingUp = false; set(v) { field = v; if (!v) bearing = 0f; invalidate() }
+    var onBearingChanged: ((Float) -> Unit)? = null
     var onPinTap: ((MapPin) -> Unit)? = null
     var onMapTap: ((Double, Double) -> Unit)? = null
     var onUserMoved: (() -> Unit)? = null
@@ -101,8 +105,11 @@ class TileMapView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y; panning = false }
             MotionEvent.ACTION_POINTER_DOWN -> panning = false
             MotionEvent.ACTION_MOVE -> if (e.pointerCount == 1 && !scaleDetector.isInProgress) {
-                val dx = lastX - e.x; val dy = lastY - e.y
-                if (panning || kotlin.math.abs(dx) + kotlin.math.abs(dy) > 8 * dens) {
+                val sx = lastX - e.x; val sy = lastY - e.y
+                val rb = Math.toRadians(bearing.toDouble())
+                val dx = (sx * kotlin.math.cos(rb) - sy * kotlin.math.sin(rb)).toFloat()
+                val dy = (sx * kotlin.math.sin(rb) + sy * kotlin.math.cos(rb)).toFloat()
+                if (panning || kotlin.math.abs(sx) + kotlin.math.abs(sy) > 8 * dens) {
                     panning = true
                     val ppt = worldPx()
                     val (cx, cy) = project(centerLat, centerLon, ppt)
@@ -117,7 +124,18 @@ class TileMapView(context: Context) : View(context) {
 
     fun setYou(lat: Double, lon: Double, heading: Float, acc: Float) {
         youLat = lat; youLon = lon; youHeading = heading; youAcc = acc; showYou = lat != 0.0
-        if (follow && showYou) { centerLat = lat; centerLon = lon }
+        if (follow && showYou) {
+            if (headingUp) {
+                // turn smoothly towards the heading (shortest way round)
+                val diff = ((heading - bearing + 540f) % 360f) - 180f
+                bearing = (bearing + diff * 0.35f + 360f) % 360f
+                onBearingChanged?.invoke(bearing)
+                // look ahead: put you in the lower part of the screen
+                val ahead = (height * 0.22) * metersPerPixel()
+                val (la, lo) = Geo.offset(lat, lon, bearing.toDouble(), ahead)
+                centerLat = la; centerLon = lo
+            } else { centerLat = lat; centerLon = lon }
+        }
         invalidate()
     }
 
@@ -153,13 +171,22 @@ class TileMapView(context: Context) : View(context) {
         val lat = Math.toDegrees(atan(sinh(n)))
         return lat to lon
     }
-    fun toScreen(lat: Double, lon: Double): Pair<Float, Float> {
+    /** Unrotated screen position (used while the canvas itself is rotated). */
+    private fun toScreenRaw(lat: Double, lon: Double): Pair<Float, Float> {
         val ppt = worldPx(); val (cx, cy) = project(centerLat, centerLon, ppt); val (x, y) = project(lat, lon, ppt)
         return (x - cx + width / 2).toFloat() to (y - cy + height / 2).toFloat()
     }
+    private fun rotate(x: Float, y: Float, deg: Float): Pair<Float, Float> {
+        if (deg == 0f) return x to y
+        val r = Math.toRadians(deg.toDouble()); val cx = width / 2f; val cy = height / 2f
+        val dx = x - cx; val dy = y - cy
+        return (cx + dx * kotlin.math.cos(r) - dy * kotlin.math.sin(r)).toFloat() to (cy + dx * kotlin.math.sin(r) + dy * kotlin.math.cos(r)).toFloat()
+    }
+    fun toScreen(lat: Double, lon: Double): Pair<Float, Float> { val (x, y) = toScreenRaw(lat, lon); return rotate(x, y, -bearing) }
     fun screenToLatLon(sx: Float, sy: Float): Pair<Double, Double> {
+        val (ux, uy) = rotate(sx, sy, bearing)
         val ppt = worldPx(); val (cx, cy) = project(centerLat, centerLon, ppt)
-        return unproject(cx + sx - width / 2, cy + sy - height / 2, ppt)
+        return unproject(cx + ux - width / 2, cy + uy - height / 2, ppt)
     }
     fun metersPerPixel(): Double = 156543.03392 * cos(Math.toRadians(centerLat)) / 2.0.pow(zoom) / scale
 
@@ -170,8 +197,11 @@ class TileMapView(context: Context) : View(context) {
         val ppt = worldPx()
         val (cx, cy) = project(centerLat, centerLon, ppt)
         val left = cx - width / 2; val top = cy - height / 2
-        val tx0 = floor(left / tileWorld).toInt(); val ty0 = floor(top / tileWorld).toInt()
-        val tx1 = floor((left + width) / tileWorld).toInt(); val ty1 = floor((top + height) / tileWorld).toInt()
+        val diag = Math.hypot(width.toDouble(), height.toDouble())
+        val padX = if (bearing != 0f) (diag - width) / 2 else 0.0; val padY = if (bearing != 0f) (diag - height) / 2 else 0.0
+        val tx0 = floor((left - padX) / tileWorld).toInt(); val ty0 = floor((top - padY) / tileWorld).toInt()
+        val tx1 = floor((left + width + padX) / tileWorld).toInt(); val ty1 = floor((top + height + padY) / tileWorld).toInt()
+        c.save(); c.rotate(-bearing, width / 2f, height / 2f)
         val max = 1 shl z
         val dst = RectF()
         for (tx in tx0..tx1) for (ty in ty0..ty1) {
@@ -188,9 +218,10 @@ class TileMapView(context: Context) : View(context) {
             if (l.pts.size < 2) continue
             linePaint.color = l.color; linePaint.strokeWidth = l.widthDp * dens
             val p = Path()
-            l.pts.forEachIndexed { i, (la, lo) -> val (x, y) = toScreen(la, lo); if (i == 0) p.moveTo(x, y) else p.lineTo(x, y) }
+            l.pts.forEachIndexed { i, (la, lo) -> val (x, y) = toScreenRaw(la, lo); if (i == 0) p.moveTo(x, y) else p.lineTo(x, y) }
             c.drawPath(p, linePaint)
         }
+        c.restore()
         // pins
         val sorted = pins.sortedBy { it.id == selectedPin }
         for (pin in sorted) drawPin(c, pin)
@@ -201,7 +232,7 @@ class TileMapView(context: Context) : View(context) {
             c.drawCircle(x, y, r, haloPaint)
             c.drawCircle(x, y, 13 * dens, strokePaint.apply { strokeWidth = 4 * dens })
             c.drawCircle(x, y, 13 * dens, youPaint)
-            c.save(); c.rotate(youHeading, x, y)
+            c.save(); c.rotate(youHeading - bearing, x, y)
             val a = Path().apply { moveTo(x, y - 8 * dens); lineTo(x + 6 * dens, y + 6 * dens); lineTo(x, y + 3 * dens); lineTo(x - 6 * dens, y + 6 * dens); close() }
             pinPaint.color = 0xFF0B0E14.toInt(); c.drawPath(a, pinPaint); c.restore()
         }
@@ -213,7 +244,7 @@ class TileMapView(context: Context) : View(context) {
     private fun drawPin(c: Canvas, pin: MapPin) {
         val (x, y) = toScreen(pin.lat, pin.lon)
         if (x < -50 || y < -80 || x > width + 50 || y > height + 50) return
-        val s = dens * (if (pin.big || pin.id == selectedPin) 1.3f else 1f)
+        val s = dens * (if (pin.big || pin.id == selectedPin) 1.3f else if (pin.mine) 1.25f else 1f)
         val path = Path().apply {
             moveTo(x, y)
             cubicTo(x - 9 * s, y - 12 * s, x - 14 * s, y - 19 * s, x - 14 * s, y - 28 * s)
@@ -226,12 +257,14 @@ class TileMapView(context: Context) : View(context) {
             dashPaint.strokeWidth = 2.5f * dens; c.drawPath(path, dashPaint)
         } else {
             pinPaint.color = hazardColor(pin.type); c.drawPath(path, pinPaint)
-            strokePaint.strokeWidth = 2.5f * dens; c.drawPath(path, strokePaint)
+            if (pin.mine) { strokePaint.color = 0xFFFFFFFF.toInt(); strokePaint.strokeWidth = 3.5f * dens; c.drawPath(path, strokePaint); strokePaint.color = 0xFF0B0E14.toInt() }
+            else { strokePaint.strokeWidth = 2.5f * dens; c.drawPath(path, strokePaint) }
         }
         val d = iconCache.getOrPut(pin.type) { context.getDrawable(hazardIcon(pin.type))!!.mutate() }
         d.setTint(if (pin.dashed) 0xFF29D3F5.toInt() else if (pin.type == HazardType.BUMP) Pal.onWarn else 0xFFFFFFFF.toInt())
         val r = (9 * s).toInt()
         d.setBounds((x - r).toInt(), (y - 28 * s - r).toInt(), (x + r).toInt(), (y - 28 * s + r).toInt()); d.draw(c)
+        if (pin.mine) { pinPaint.color = 0xFFFFFFFF.toInt(); c.drawCircle(x + 11 * s, y - 39 * s, 6 * s, pinPaint); pinPaint.color = 0xFF29D3F5.toInt(); c.drawCircle(x + 11 * s, y - 39 * s, 3.5f * s, pinPaint) }
         if (pin.id == selectedPin) { strokePaint.strokeWidth = 3 * dens; strokePaint.color = 0xFFF2F4F8.toInt(); c.drawCircle(x, y - 28 * s, 18 * s, strokePaint); strokePaint.color = 0xFF0B0E14.toInt() }
     }
 
@@ -315,10 +348,13 @@ class TileMapView(context: Context) : View(context) {
             return out
         }
 
-        fun roughColor(rms: Float): Int = when {
-            rms < 0.07f -> 0xFF3FBF7F.toInt()
-            rms < 0.13f -> 0xFFE0A458.toInt()
-            else -> 0xFFE5484D.toInt()
+        fun roughColor(rms: Float): Int {
+            val k = Thresholds.sensitivityScale(App.settings) * Thresholds.vehicle(App.settings) / 0.95f
+            return when {
+                rms < 0.07f * k -> 0xFF3FBF7F.toInt()
+                rms < 0.13f * k -> 0xFFE0A458.toInt()
+                else -> 0xFFE5484D.toInt()
+            }
         }
     }
 }
