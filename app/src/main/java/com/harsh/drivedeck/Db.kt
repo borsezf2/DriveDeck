@@ -39,7 +39,7 @@ data class Cluster(
     val confidence: Double get() {
         if (locked) return 0.99
         val a = 0.3 + hitWeight + 2.0 * confirms + 1.2 * manual
-        val b = 1.2 + 0.8 * misses + 3.0 * rejects
+        val b = 1.0 + 0.8 * misses + 3.0 * rejects
         return a / (a + b)
     }
     val alive get() = state != "removed" && state != "rejected"

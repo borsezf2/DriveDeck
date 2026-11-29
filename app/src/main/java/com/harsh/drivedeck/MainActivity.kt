@@ -91,7 +91,7 @@ class MainActivity : Base() {
             setPadding(dp(20), 0, dp(10), 0); background = rounded(Pal.card, dpf(20f)); visibility = View.GONE
             addView(icon(R.drawable.ic_layout, 22, Pal.accent))
             addView(text("Editing home", 18f, bold = true))
-            addView(text("Drag to move · corner to resize · ⚙ to set up", 14f, Pal.dim))
+            addView(text("Drag · resize · ⚙ set up", 14f, Pal.dim))
             addView(View(context), lp(0, 1, 1f))
             addView(CheckBox(context).apply { text = "Snap to grid"; setTextColor(Pal.soft); isChecked = true; buttonTintList = android.content.res.ColorStateList.valueOf(Pal.accent) })
             addView(pill("Undo", 1, 48) { doUndo() })

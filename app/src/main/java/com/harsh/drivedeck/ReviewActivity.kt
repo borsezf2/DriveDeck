@@ -103,7 +103,7 @@ class ReviewActivity : Base() {
         learn.addView(text("Based on $reviewed events you reviewed. Each correction tunes the thresholds for your car and tablet mount.", 14f, Pal.soft).apply { setPadding(0, dp(12), 0, dp(12)) })
         for (t in listOf(HazardType.BUMP, HazardType.HOLE, HazardType.ROUGH)) {
             val (acc, n) = App.learner.accuracy(t)
-            learn.addView(row { addView(text(HazardType.name(t) + "s", 15f), lp(0, WRAP, 1f)); addView(text(if (n == 0) "—" else "${(acc * 100).roundToInt()}%", 15f, num = true)) })
+            learn.addView(row { addView(text(mapOf(HazardType.BUMP to "Speed breakers", HazardType.HOLE to "Potholes", HazardType.ROUGH to "Bad patches")[t] ?: t, 15f), lp(0, WRAP, 1f)); addView(text(if (n == 0) "—" else "${(acc * 100).roundToInt()}%", 15f, num = true)) })
             learn.addView(bar(if (n == 0) 0f else acc, if (acc >= 0.8f) Pal.ok else Pal.amber), lp(MATCH, dp(8)).apply { topMargin = dp(6); bottomMargin = dp(14) })
         }
         val tune = App.settings.autoTuned

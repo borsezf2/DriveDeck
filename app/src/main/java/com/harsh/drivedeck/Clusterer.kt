@@ -12,7 +12,7 @@ object Clusterer {
     private val db get() = App.db
     private val s get() = App.settings
 
-    private fun weight(e: Event): Double = if (e.source == "manual") 1.5 else (e.confidence * 0.8).toDouble().coerceAtLeast(0.2)
+    private fun weight(e: Event): Double = if (e.source == "manual") 1.5 else e.confidence.toDouble().coerceAtLeast(0.2)
 
     /** Attach an event to an existing cluster or start a new one. Returns the cluster. */
     fun add(e: Event, driveId: Long): Cluster {
